@@ -64,7 +64,7 @@ models:
     lr: 0.001
 
   tcn:
-    filters: [32, 32]
+    filters: [32, 32, 32]
     kernel_size: 3
     dilations: [1, 2, 4]
     dropout: 0.2

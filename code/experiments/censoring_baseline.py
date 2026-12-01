@@ -8,7 +8,7 @@ Determines whether >20% censoring failure is specific to discrete-time hazard.""
 import sys, os, json, yaml, time, warnings
 import numpy as np
 import pandas as pd
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -113,7 +113,9 @@ for cl in censoring_levels:
 
     mdl = XGBoostHazard(config=cfg["models"]["xgboost"])
     t0 = time.time()
-    mdl.fit(X[train_rows], y_c[train_rows], X[test_rows], y_c[test_rows])
+    inner_split = int(len(train_rows) * 0.8)
+    tr_idx, val_idx = train_rows[:inner_split], train_rows[inner_split:]
+    mdl.fit(X[tr_idx], y_c[tr_idx], X[val_idx], y_c[val_idx])
     xgb_fit_time = time.time() - t0
     preds_all = mdl.predict_proba(X[test_rows])
     m = compute_metrics(y_c[test_rows], preds_all, horizons=horizons)
@@ -147,6 +149,7 @@ for cl in censoring_levels:
     rsf_t_train = rsf_t_train[valid_train]
     rsf_e_train = rsf_e_train[valid_train]
 
+    valid_test = np.isfinite(rsf_t_test) & np.isfinite(rsf_X_test).all(axis=1)
     if len(np.unique(rsf_e_train)) < 2:
         print("  RSF: train has <2 event classes, skipping")
         rsf_macro_auc = np.nan
@@ -164,7 +167,6 @@ for cl in censoring_levels:
         rsf_fit_time = time.time() - t0
 
         # Predict survival for test cycles
-        valid_test = np.isfinite(rsf_t_test) & np.isfinite(rsf_X_test).all(axis=1)
         if valid_test.sum() == 0:
             rsf_macro_auc = np.nan
             rsf_aucs = [np.nan] * len(horizons)
@@ -198,14 +200,17 @@ for cl in censoring_levels:
 
             rsf_macro_auc = np.nanmean(rsf_aucs) if not np.all(np.isnan(rsf_aucs)) else np.nan
 
-    print(f"  XGBoost AUC: {xgb_auc:.4f}  RSF AUC: {rsf_macro_auc:.4f}")
+    xgb_ok = xgb_auc is not None and not np.isnan(xgb_auc)
+    rsf_ok = rsf_macro_auc is not None and not np.isnan(rsf_macro_auc)
+    print(f"  XGBoost AUC: {xgb_auc:.4f}" if xgb_ok else "  XGBoost AUC: nan", end="")
+    print(f"  RSF AUC: {rsf_macro_auc:.4f}" if rsf_ok else "  RSF AUC: nan")
     if rsf_macro_auc is not None and not np.isnan(rsf_macro_auc):
         print(f"  RSF per-horizon: {[f'{a:.4f}' if not np.isnan(a) else 'nan' for a in rsf_aucs]}")
     output[cl_key] = {
         "xgb_fit_time_sec": round(xgb_fit_time, 2),
         "rsf_fit_time_sec": round(rsf_fit_time, 2) if rsf_fit_time is not None else None,
-        "xgb_macro_auc": round(xgb_auc, 4) if not np.isnan(xgb_auc) else "nan",
-        "rsf_macro_auc": round(rsf_macro_auc, 4) if not np.isnan(rsf_macro_auc) else "nan",
+        "xgb_macro_auc": round(float(xgb_auc), 4) if xgb_ok else "nan",
+        "rsf_macro_auc": round(float(rsf_macro_auc), 4) if rsf_ok else "nan",
         "rsf_per_horizon_auc": [round(a, 4) if not np.isnan(a) else "nan" for a in rsf_aucs],
         "nan_horizons_rsf": sum(1 for a in rsf_aucs if np.isnan(a)),
         "n_test_cycles_rsf": int(valid_test.sum()),

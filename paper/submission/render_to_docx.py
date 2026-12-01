@@ -146,7 +146,7 @@ def render_table(sections, doc):
             rows_data = []
             for line in sec["content"]:
                 cells = [c.strip() for c in line.split("|")[1:-1]]
-                if cells:
+                if cells and not all(re.match(r"^:?-{2,}:?$", c) for c in cells):
                     rows_data.append(cells)
 
             if len(rows_data) >= 2:
@@ -202,7 +202,7 @@ def add_figures(doc):
 
 
 def main():
-    with open(MD_PATH, "r") as f:
+    with open(MD_PATH, "r", encoding="utf-8") as f:
         md_text = f.read()
 
     sections = parse_markdown(md_text)

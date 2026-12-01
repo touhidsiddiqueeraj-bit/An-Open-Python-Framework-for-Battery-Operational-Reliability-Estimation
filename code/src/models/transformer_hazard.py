@@ -3,13 +3,34 @@ import tensorflow as tf
 from tensorflow.keras import layers
 
 
+@tf.keras.utils.register_keras_serializable()
+class PositionalEncoding(layers.Layer):
+    """Sinusoidal positional encoding layer."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+    def call(self, inputs):
+        seq_len = tf.shape(inputs)[1]
+        d_model = tf.shape(inputs)[2]
+        pos = tf.range(seq_len, dtype=tf.float32)[:, tf.newaxis]
+        i = tf.range(d_model, dtype=tf.float32)[tf.newaxis, :]
+        angle_rates = 1 / tf.pow(
+            10000.0, (2 * (i // 2)) / tf.cast(d_model, tf.float32))
+        angle_rads = pos * angle_rates
+        sines = tf.sin(angle_rads[:, 0::2])
+        cosines = tf.cos(angle_rads[:, 1::2])
+        pe = tf.concat([sines, cosines], axis=-1)[tf.newaxis, :, :]
+        return inputs + pe
+
+
 class TransformerBlock(layers.Layer):
     """Single transformer encoder block."""
 
     def __init__(self, d_model, n_heads, ff_dim, dropout=0.1, **kwargs):
         super().__init__(**kwargs)
         self.attn = layers.MultiHeadAttention(
-            num_heads=n_heads, key_dim=d_model // n_heads)
+            num_heads=n_heads, key_dim=max(1, d_model // n_heads))
         self.ffn = tf.keras.Sequential([
             layers.Dense(ff_dim, activation="relu"),
             layers.Dense(d_model),
@@ -43,11 +64,11 @@ class TransformerHazard:
         self.batch_size = c.get("batch_size", 32)
         self.patience = c.get("patience", 15)
         self.n_horizons = n_horizons
+        tf.random.set_seed(c.get("seed", 42))
 
-        # Project input to d_model if needed
         inp = layers.Input(shape=input_shape, name="sequence")
         x = layers.Dense(d_model, activation="relu")(inp)
-        x = layers.PositionalEncoding()(x)  # custom layer defined below
+        x = PositionalEncoding()(x)
 
         for i in range(n_layers):
             x = TransformerBlock(
@@ -62,7 +83,8 @@ class TransformerHazard:
         self.model.compile(
             optimizer=tf.keras.optimizers.Adam(lr),
             loss="binary_crossentropy",
-            metrics=["auc", tf.keras.metrics.BinaryCrossentropy()])
+            metrics=[tf.keras.metrics.AUC(name="auc"),
+                     tf.keras.metrics.BinaryCrossentropy()])
 
     def fit(self, X_train, y_train, X_val=None, y_val=None):
         callbacks = [tf.keras.callbacks.EarlyStopping(
@@ -82,23 +104,3 @@ class TransformerHazard:
     @property
     def name(self):
         return "Transformer"
-
-
-# Custom positional encoding layer
-@tf.keras.utils.register_keras_serializable()
-class PositionalEncoding(layers.Layer):
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-    def call(self, inputs):
-        seq_len = tf.shape(inputs)[1]
-        d_model = tf.shape(inputs)[2]
-        pos = tf.range(seq_len, dtype=tf.float32)[:, tf.newaxis]
-        i = tf.range(d_model, dtype=tf.float32)[tf.newaxis, :]
-        angle_rates = 1 / tf.pow(
-            10000.0, (2 * (i // 2)) / tf.cast(d_model, tf.float32))
-        angle_rads = pos * angle_rates
-        sines = tf.sin(angle_rads[:, 0::2])
-        cosines = tf.cos(angle_rads[:, 1::2])
-        pe = tf.concat([sines, cosines], axis=-1)[tf.newaxis, :, :]
-        return inputs + pe

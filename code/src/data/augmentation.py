@@ -3,17 +3,7 @@ import pandas as pd
 
 
 class OperationalAugmenter:
-    """Augment laboratory cycling data with field-like operational variability.
-
-    Introduces:
-      - Partial cycles (random SoC windows)
-      - Random rest periods between cycles
-      - Temperature perturbations
-      - Measurement noise
-
-    Uses an empirical capacity-fade model to assign post-augmentation
-    health labels so that the resulting trajectory is physically plausible.
-    """
+    """Augment laboratory cycling data with field-like operational variability."""
 
     def __init__(self, seed=42, partial_cycle_prob=0.3,
                  rest_prob=0.2, temp_noise_std=1.5, capacity_noise_std=0.005):
@@ -43,32 +33,30 @@ class OperationalAugmenter:
         aug = group.copy()
         aug["cell_id"] = new_id
         n = len(aug)
+        bol = float(group["capacity"].iloc[:5].mean()) if n > 0 else 1.0
+        if bol <= 0:
+            bol = 1.0
 
-        # Partial cycling: insert capacity recovery for some cycles
         for i in range(1, n):
             if self.rng.random() < self.partial_cycle_prob:
                 factor = self.rng.uniform(0.6, 0.95)
                 aug.loc[i, "capacity"] *= factor
-                aug.loc[i, "soh"] = (aug.loc[i, "capacity"]
-                                     / group["capacity"].iloc[:5].mean())
+                aug.loc[i, "soh"] = aug.loc[i, "capacity"] / bol
 
-        # Rest periods: occasionally keep capacity constant
         for i in range(1, n):
             if self.rng.random() < self.rest_prob:
                 if i < n - 1:
                     aug.loc[i, "capacity"] = aug.loc[i - 1, "capacity"]
                     aug.loc[i, "soh"] = aug.loc[i - 1, "soh"]
 
-        # Temperature and measurement noise
         if "temperature_avg" in aug.columns:
             aug["temperature_avg"] += self.rng.normal(
                 0, self.temp_noise_std, size=n)
-        aug["capacity"] += self.rng.normal(
-            0, self.capacity_noise_std, size=n)
-        aug["soh"] = aug["capacity"] / group["capacity"].iloc[:5].mean()
-
-        # Recompute differentials
+        aug["capacity"] = np.maximum(
+            aug["capacity"] + self.rng.normal(0, self.capacity_noise_std, size=n),
+            0.0,
+        )
+        aug["soh"] = aug["capacity"] / bol
         aug["d_soh"] = aug["soh"].diff().fillna(0)
         aug["d_capacity"] = aug["capacity"].diff().fillna(0)
-
         return aug

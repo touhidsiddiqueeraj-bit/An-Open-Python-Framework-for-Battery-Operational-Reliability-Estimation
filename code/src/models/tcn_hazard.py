@@ -12,15 +12,22 @@ class TCNHazard:
 
     def __init__(self, input_shape, n_horizons, config=None):
         c = config or {}
-        filters = c.get("filters", [32, 32])
+        filters = list(c.get("filters", [32, 32, 32]))
         kernel_size = c.get("kernel_size", 3)
-        dilations = c.get("dilations", [1, 2, 4])
+        dilations = list(c.get("dilations", [1, 2, 4]))
         dropout = c.get("dropout", 0.2)
         lr = c.get("lr", 0.001)
         self.epochs = c.get("epochs", 100)
         self.batch_size = c.get("batch_size", 32)
         self.patience = c.get("patience", 15)
         self.n_horizons = n_horizons
+        tf.random.set_seed(c.get("seed", 42))
+
+        # Align filter count with dilation count so no dilation block is dropped
+        if len(filters) < len(dilations):
+            filters = filters + [filters[-1]] * (len(dilations) - len(filters))
+        elif len(dilations) < len(filters):
+            dilations = dilations + [dilations[-1] * (2 ** (i + 1)) for i in range(len(filters) - len(dilations))]
 
         inp = layers.Input(shape=input_shape, name="sequence")
         x = inp
@@ -41,7 +48,8 @@ class TCNHazard:
         self.model.compile(
             optimizer=tf.keras.optimizers.Adam(lr),
             loss="binary_crossentropy",
-            metrics=["auc", tf.keras.metrics.BinaryCrossentropy()])
+            metrics=[tf.keras.metrics.AUC(name="auc"),
+                     tf.keras.metrics.BinaryCrossentropy()])
 
     def fit(self, X_train, y_train, X_val=None, y_val=None):
         callbacks = [tf.keras.callbacks.EarlyStopping(

@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 
-def generate_synthetic_nasa(n_cells=4, n_cycles=300, seed=42):
+def generate_synthetic_nasa(n_cells=4, n_cycles=300, seed=42, fade_range=(0.001, 0.004)):
     """Generate synthetic battery data mimicking NASA PCoE degradation.
 
     Supports arbitrary n_cells by generating unique cell IDs and scaling
@@ -23,17 +23,15 @@ def generate_synthetic_nasa(n_cells=4, n_cycles=300, seed=42):
     """
     rng = np.random.default_rng(seed)
     records = []
+    fade_lo, fade_hi = fade_range
 
     for idx in range(n_cells):
         cell_id = f"BAT-SYN-{idx+1:03d}"
         base_capacity = 2.0 + rng.uniform(-0.1, 0.1)
 
-        # Scale fade rate across cells so small-N still has variance
-        # and large-N adds more extreme examples
-        fade_base = 0.001 + 0.003 * (idx / max(n_cells - 1, 1))
+        fade_base = fade_lo + (fade_hi - fade_lo) * (idx / max(n_cells - 1, 1))
         noise_scale = 0.008
 
-        # EOL (SOH<0.70) occurs at different cycles spread across range
         min_eol = 80
         max_eol = 220
         eol_at = int(min_eol + (max_eol - min_eol) * (idx / max(n_cells - 1, 1)))
@@ -65,12 +63,10 @@ def generate_synthetic_nasa(n_cells=4, n_cycles=300, seed=42):
             })
 
     df = pd.DataFrame(records)
-
-    # Engineer features (same as NASALoader._engineer_features)
     df = df.sort_values(["cell_id", "cycle"]).reset_index(drop=True)
     bol = df.groupby("cell_id")["capacity"].transform(
         lambda x: x.iloc[:5].mean() if len(x) >= 5 else x.mean())
-    df["soh"] = df["capacity"] / bol
+    df["soh"] = np.where(bol > 0, df["capacity"] / bol, 0.0)
     df["d_soh"] = df.groupby("cell_id")["soh"].diff().fillna(0)
     df["d_capacity"] = df.groupby("cell_id")["capacity"].diff().fillna(0)
     for col in ["voltage_avg", "current_avg", "temperature_avg"]:
@@ -117,7 +113,7 @@ def generate_synthetic_calce(chemistry="LCO", n_cells=3, n_cycles=250, seed=99):
     df = df.sort_values(["cell_id", "cycle"]).reset_index(drop=True)
     bol = df.groupby("cell_id")["capacity"].transform(
         lambda x: x.iloc[:5].mean() if len(x) >= 5 else x.mean())
-    df["soh"] = df["capacity"] / bol
+    df["soh"] = np.where(bol > 0, df["capacity"] / bol, 0.0)
     df["d_soh"] = df.groupby("cell_id")["soh"].diff().fillna(0)
     df["d_capacity"] = df.groupby("cell_id")["capacity"].diff().fillna(0)
     return df

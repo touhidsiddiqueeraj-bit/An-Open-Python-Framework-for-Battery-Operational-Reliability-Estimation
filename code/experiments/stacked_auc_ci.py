@@ -160,7 +160,7 @@ def main():
     valid = ~np.isnan(macro_per_fold)
     if valid.sum() > 0:
         mu = np.mean(macro_per_fold[valid])
-        sd = np.std(macro_per_fold[valid], ddof=1)
+        sd = float(np.std(macro_per_fold[valid], ddof=1)) if valid.sum() > 1 else 0.0
         print(f"  Mean: {mu:.4f} ± {sd:.4f}")
         # Bootstrap CI on per-fold macro AUC
         rng = np.random.default_rng(42)

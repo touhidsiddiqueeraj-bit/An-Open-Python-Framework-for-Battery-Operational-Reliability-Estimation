@@ -65,7 +65,10 @@ def load_config():
 # ── DATA LOADING ──────────────────────────────────────────
 
 def load_nasa(cfg):
-    loader = NASALoader(data_dir=cfg["execution"]["data_dir"])
+    data_dir = cfg["execution"]["data_dir"]
+    if not os.path.isabs(data_dir):
+        data_dir = os.path.join(BASE, data_dir)
+    loader = NASALoader(data_dir=data_dir)
     df = loader.load_classic()
     if df.empty:
         log("Real NASA data not found. Using synthetic data.")
@@ -80,8 +83,11 @@ def load_nasa(cfg):
 def load_calce(cfg, chemistries=None):
     if chemistries is None:
         chemistries = ["LCO"]
+    data_dir = cfg["execution"]["data_dir"]
+    if not os.path.isabs(data_dir):
+        data_dir = os.path.join(BASE, data_dir)
     loader = CALCELoader(
-        data_dir=cfg["execution"]["data_dir"], chemistries=chemistries)
+        data_dir=data_dir, chemistries=chemistries)
     log(f"Loading CALCE ({', '.join(chemistries)})...")
     df = loader.load_all()
     if df.empty:
@@ -109,8 +115,9 @@ def get_feature_specs(df, cfg):
 
 
 def run_xgboost_cv(df, feature_cols, horizon_cols, window, cfg, horizons=None):
-    model_cfg = cfg["models"]["xgboost"]
+    model_cfg = cfg["models"]["xgboost"].copy()
     model_cfg["window_size"] = window
+    model_cfg.setdefault("random_state", cfg["execution"].get("seed", 42))
     calibrator = ProbabilityCalibrator(method=cfg["calibration"]["method"])
     log("Running leave-battery-out CV with XGBoost...")
     t0 = time.time()
@@ -152,7 +159,7 @@ def exp_baseline(cfg):
     for h in horizons:
         m = metrics_raw["per_horizon"][h]
         vals = np.array(per_fold_aucs[h])
-        mu = np.nanmean(vals)
+        mu = float(np.nanmean(vals)) if np.any(~np.isnan(vals)) else float("nan")
         sd = np.nanstd(vals, ddof=1) if np.sum(~np.isnan(vals)) > 1 else 0
         log(f"  H={h}: raw_AUC={m['auc']} (per-fold {mu:.3f}±{sd:.3f}), "
             f"cal_AUC={metrics_cal['per_horizon'][h]['auc']}")
@@ -162,7 +169,8 @@ def exp_baseline(cfg):
         for h in horizons
     ])
     log(f"  Macro raw AUC: {mu_macro:.4f}")
-    log(f"  Macro cal AUC: {metrics_cal['macro_avg']['auc']:.4f}")
+    cal_auc_val = metrics_cal["macro_avg"]["auc"]
+    log(f"  Macro cal AUC: {cal_auc_val:.4f}" if cal_auc_val is not None else "  Macro cal AUC: None")
 
     output = {"raw": metrics_raw, "calibrated": metrics_cal,
               "per_fold_raw": cv["per_fold_raw"],
@@ -194,8 +202,9 @@ def exp_models(cfg):
     horizons, horizon_cols, feature_cols, window = get_feature_specs(df, cfg)
 
     results = {}
-    model_cfg = cfg["models"]["xgboost"]
+    model_cfg = cfg["models"]["xgboost"].copy()
     model_cfg["window_size"] = window
+    model_cfg.setdefault("random_state", cfg["execution"].get("seed", 42))
 
     single_model = cfg["execution"].get("model", None)
 
@@ -207,7 +216,7 @@ def exp_models(cfg):
         log(f"  XGBoost: AUC={m['macro_avg']['auc']:.4f}")
 
     # DL models (only in --full mode, or when --model specifies one)
-    run_dl = (cfg["execution"]["mode"] == "full") or (single_model is not None)
+    run_dl = (cfg["execution"]["mode"] == "full") or (single_model in {"lstm", "tcn", "transformer"})
     if run_dl:
         from src.models.lstm_hazard import LSTMHazard
         from src.models.tcn_hazard import TCNHazard
@@ -219,7 +228,7 @@ def exp_models(cfg):
             if single_model is not None and name.lower() != single_model:
                 continue
             log(f"  Training {name} (this will take a while on CPU)...")
-            mc = cfg["models"].get(name.lower(), cfg["models"]["xgboost"])
+            mc = cfg["models"].get(name.lower(), cfg["models"]["xgboost"]).copy()
             mc["window_size"] = window
             try:
                 cv = leave_battery_out_cv(
@@ -256,8 +265,9 @@ def exp_chemistry(cfg):
     horizons, horizon_cols, feature_cols, window = get_feature_specs(df, cfg)
 
     results = {}
-    model_cfg = cfg["models"]["xgboost"]
+    model_cfg = cfg["models"]["xgboost"].copy()
     model_cfg["window_size"] = window
+    model_cfg.setdefault("random_state", cfg["execution"].get("seed", 42))
     calibrator = ProbabilityCalibrator(method=cfg["calibration"]["method"])
 
     for chem in ["LCO"]:  # start with one; LFP/K2 need more disk space
@@ -332,8 +342,8 @@ def exp_dispatch(cfg):
         E, dec = policy.decide(P_cal[:, 0], 0.5)
         n_d = dec.sum()
         flr = (y_true[:, 0] * dec).sum() / n_d if n_d > 0 else 0
-        results[pname] = {"energy": round(E.sum(), 2),
-                          "failure_rate": round(flr, 4)}
+        results[pname] = {"energy": round(float(E.sum()), 2),
+                          "failure_rate": round(float(flr), 4)}
         log(f"  {pname:25s}: energy={E.sum():.1f}, fail_rate={flr:.4f}")
 
     save_results("dispatch_comparison", results)
@@ -406,8 +416,9 @@ def exp_ablation(cfg):
 
     results = {}
 
-    mc = cfg["models"]["xgboost"]
+    mc = cfg["models"]["xgboost"].copy()
     mc["window_size"] = window
+    mc.setdefault("random_state", cfg["execution"].get("seed", 42))
     calib = ProbabilityCalibrator(method=cfg["calibration"]["method"])
 
     # 1. Always dispatch (baseline) — use same dispatch metric as model rows
@@ -419,20 +430,19 @@ def exp_ablation(cfg):
     E, dec = policy.decide(P_base, 0.5)
     flr = (cv_base["targets"][:, 0] * dec).sum() / dec.sum() if dec.sum() > 0 else 0
     results["Always dispatch"] = {
-        "failure_rate": round(flr, 4),
-        "energy": round(E.sum(), 2),
+        "failure_rate": round(float(flr), 4),
+        "energy": round(float(E.sum()), 2),
     }
 
-    # 2. Raw hazard (no calibration)
-    cv = leave_battery_out_cv(
-        df_s, XGBoostHazard, mc, feature_cols, horizon_cols, None)
+    # 2. Raw hazard (no calibration) — reuse cv_base
+    cv = cv_base
     P = cv["predictions"][:, 0]
     policy = ThresholdPolicy(tau=0.20)
     E, dec = policy.decide(P, 0.5)
     n_d = dec.sum()
     flr = (cv["targets"][:, 0] * dec).sum() / n_d if n_d > 0 else 0
-    results["Raw Hazard"] = {"failure_rate": round(flr, 4),
-                             "energy": round(E.sum(), 2)}
+    results["Raw Hazard"] = {"failure_rate": round(float(flr), 4),
+                             "energy": round(float(E.sum()), 2)}
 
     # 3. Hazard + Calibration
     cv = leave_battery_out_cv(
@@ -441,8 +451,8 @@ def exp_ablation(cfg):
     E, dec = policy.decide(P, 0.5)
     n_d = dec.sum()
     flr = (cv["targets"][:, 0] * dec).sum() / n_d if n_d > 0 else 0
-    results["+ Calibration"] = {"failure_rate": round(flr, 4),
-                                "energy": round(E.sum(), 2)}
+    results["+ Calibration"] = {"failure_rate": round(float(flr), 4),
+                                "energy": round(float(E.sum()), 2)}
 
     # 4. + Composite failure
     df_m = label_data(df, "multi", cfg)
@@ -453,8 +463,8 @@ def exp_ablation(cfg):
     E, dec = policy.decide(P, 0.5)
     n_d = dec.sum()
     flr = (cv["targets"][:, 0] * dec).sum() / n_d if n_d > 0 else 0
-    results["+ Composite Labels"] = {"failure_rate": round(flr, 4),
-                                     "energy": round(E.sum(), 2)}
+    results["+ Composite Labels"] = {"failure_rate": round(float(flr), 4),
+                                     "energy": round(float(E.sum()), 2)}
 
     log("-" * 40)
     for k, v in results.items():
@@ -465,19 +475,18 @@ def exp_ablation(cfg):
     return results
 
 
-def _bootstrap_ci(values, n_resamples=10000, ci=0.95):
+def _bootstrap_ci(values, n_resamples=10000, ci=0.95, seed=42):
     """Compute percentile bootstrap confidence interval for the mean."""
-    values = np.asarray(values)
-    values = values[~np.isnan(values)]
+    clean_vals = [v for v in values if v is not None and not np.isnan(v)]
+    values = np.asarray(clean_vals, dtype=float)
     if len(values) < 3:
-        return float("nan"), float("nan")
-    means = np.empty(n_resamples)
-    for i in range(n_resamples):
-        boot = np.random.choice(values, size=len(values), replace=True)
-        means[i] = boot.mean()
+        return None, None
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(values), size=(n_resamples, len(values)))
+    means = values[idx].mean(axis=1)
     alpha = (1 - ci) / 2
-    lower = np.percentile(means, alpha * 100)
-    upper = np.percentile(means, (1 - alpha) * 100)
+    lower = float(np.percentile(means, alpha * 100))
+    upper = float(np.percentile(means, (1 - alpha) * 100))
     return round(lower, 4), round(upper, 4)
 
 
@@ -590,7 +599,8 @@ def exp_scaling(cfg):
             if f"seed_{seed}" not in results["per_seed"]:
                 results["per_seed"][f"seed_{seed}"] = {}
             results["per_seed"][f"seed_{seed}"][str(N)] = auc
-            sys.stdout.write(f"\r    N={N} seed={seed+1}/{n_seeds} AUC={auc:.4f} ({elapsed:.1f}s)  ")
+            auc_s = f"{auc:.4f}" if auc is not None and not np.isnan(auc) else "None"
+            sys.stdout.write(f"\r    N={N} seed={seed+1}/{n_seeds} AUC={auc_s} ({elapsed:.1f}s)  ")
             sys.stdout.flush()
         sys.stdout.write("\n")
 
@@ -711,9 +721,11 @@ def exp_calibration_leakage(cfg):
             correct_aucs.append(m_correct["macro_avg"]["auc"])
             leaked_aucs.append(m_leaked["macro_avg"]["auc"])
 
-    mean_correct = round(np.mean(correct_aucs), 4)
-    mean_leaked = round(np.mean(leaked_aucs), 4)
-    inflation = round(mean_leaked - mean_correct, 4)
+    valid_c = [a for a in correct_aucs if a is not None and not np.isnan(a)]
+    valid_l = [a for a in leaked_aucs if a is not None and not np.isnan(a)]
+    mean_correct = round(float(np.mean(valid_c)), 4) if valid_c else None
+    mean_leaked = round(float(np.mean(valid_l)), 4) if valid_l else None
+    inflation = round(mean_leaked - mean_correct, 4) if (mean_correct is not None and mean_leaked is not None) else None
 
     results = {
         "N": N,
@@ -738,7 +750,10 @@ def exp_ks_test(cfg):
     log("EXPERIMENT: KS Test — Synthetic vs Real Degradation")
     log("=" * 50)
 
-    loader = NASALoader(data_dir=cfg["execution"]["data_dir"])
+    data_dir = cfg["execution"]["data_dir"]
+    if not os.path.isabs(data_dir):
+        data_dir = os.path.join(BASE, data_dir)
+    loader = NASALoader(data_dir=data_dir)
     df_real = loader.load_classic()
     if df_real.empty:
         log("  No real NASA data found, skipping.")
@@ -830,14 +845,17 @@ def main():
         cfg["execution"].pop("model", None)
 
     log(f"Mode: {cfg['execution']['mode']}")
-    log(f"Data dir: {os.path.abspath(cfg['execution']['data_dir'])}")
+    d_dir = cfg["execution"]["data_dir"]
+    if not os.path.isabs(d_dir):
+        d_dir = os.path.join(BASE, d_dir)
+    log(f"Data dir: {os.path.abspath(d_dir)}")
 
     # Run selected experiment or all
     if args.expt:
         if args.expt not in EXPERIMENTS:
             print(f"Unknown experiment: {args.expt}")
             print(f"Choose from: {list(EXPERIMENTS.keys())}")
-            return
+            sys.exit(1)
         fn, desc = EXPERIMENTS[args.expt]
         log(f"Starting: {desc}")
         t0 = time.time()

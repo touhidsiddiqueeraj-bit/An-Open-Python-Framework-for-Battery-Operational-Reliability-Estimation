@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate synthetic overlay plot + NASA per-cell breakdown."""
 import sys, os, yaml, numpy as np
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -18,12 +18,15 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-fig_dir = os.path.join(os.path.dirname(__file__), "..", "..", "paper", "figures")
+fig_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "paper", "figures")
 os.makedirs(fig_dir, exist_ok=True)
 
 # ── 1. Synthetic vs real SOH overlay ──
 loader = NASALoader(data_dir=cfg["execution"]["data_dir"])
 df_real = loader.load_classic()
+if df_real.empty:
+    print("Real NASA .mat files not found; skipping real-vs-synthetic NASA figure generation.")
+    sys.exit(0)
 syn = generate_synthetic_nasa(n_cells=20, seed=42)
 
 real_soh = df_real["soh"].values
@@ -82,7 +85,8 @@ for idx, cell in enumerate(cell_ids):
     y_te = test[horizon_cols].values.astype(np.float32)
 
     mdl = XGBoostHazard(config=cfg["models"]["xgboost"])
-    mdl.fit(X_tr, y_tr, X_tr[:len(X_tr)//5], y_tr[:len(X_tr)//5])
+    v_split = int(len(X_tr) * 0.8)
+    mdl.fit(X_tr[:v_split], y_tr[:v_split], X_tr[v_split:], y_tr[v_split:])
     preds = mdl.predict_proba(X_te)
 
     ax = axes[idx]

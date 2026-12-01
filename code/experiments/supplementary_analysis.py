@@ -2,7 +2,7 @@
 """Supplementary analyses: extended censoring, per-feature KL, plateau model, power analysis."""
 import sys, os, json, yaml, time, glob
 import numpy as np
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -60,7 +60,8 @@ for cl in censoring_levels:
     split = int(len(X) * 0.8)
     mdl = XGBoostHazard(config=cfg["models"]["xgboost"])
     t0 = time.time()
-    mdl.fit(X[:split], y_c[:split], X[split:], y_c[split:])
+    inner_split = int(split * 0.8)
+    mdl.fit(X[:inner_split], y_c[:inner_split], X[inner_split:split], y_c[inner_split:split])
     fit_time = time.time() - t0
 
     t0 = time.time()
@@ -70,7 +71,7 @@ for cl in censoring_levels:
     preds_all = mdl.predict_proba(X[split:])
     m = compute_metrics(y_c[split:], preds_all, horizons=horizons)
     auc_val = m["macro_avg"]["auc"]
-    auc_str = f"{auc_val:.4f}" if not np.isnan(auc_val) else "nan"
+    auc_str = f"{auc_val:.4f}" if (auc_val is not None and not np.isnan(auc_val)) else "nan"
     # Count NaN horizons in macro avg
     num_nan = sum(1 for h in horizons if m["per_horizon"][h]["auc"] is None)
     censoring_results[f"censor_{cl:.0%}"] = {
@@ -212,17 +213,26 @@ X_s = syn[feature_cols].values.astype(np.float32)
 y_s = syn[horizon_cols].values.astype(np.float32)
 
 def get_mem_mb():
-    with open(f"/proc/{os.getpid()}/status") as f:
-        for line in f:
-            if line.startswith("VmPeak:"):
-                return int(line.split()[1]) // 1024
+    try:
+        with open(f"/proc/{os.getpid()}/status") as f:
+            for line in f:
+                if line.startswith("VmPeak:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        try:
+            import resource
+            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            return int(rss // (1024 * 1024)) if sys.platform == "darwin" else int(rss // 1024)
+        except Exception:
+            pass
     return 0
 
 t0 = time.time()
 for trial in range(3):
     split_s = int(len(X_s) * 0.8)
     mdl = XGBoostHazard(config=cfg["models"]["xgboost"])
-    mdl.fit(X_s[:split_s], y_s[:split_s], X_s[split_s:], y_s[split_s:])
+    inner_s = int(split_s * 0.8)
+    mdl.fit(X_s[:inner_s], y_s[:inner_s], X_s[inner_s:split_s], y_s[inner_s:split_s])
     _ = mdl.predict_proba(X_s[split_s:])
 avg_time = (time.time() - t0) / 3
 peak_mb = get_mem_mb()

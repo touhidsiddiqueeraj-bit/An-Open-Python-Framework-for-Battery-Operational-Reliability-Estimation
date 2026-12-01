@@ -1,4 +1,4 @@
-import os, glob, re, zipfile, io
+import os
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
@@ -56,11 +56,12 @@ class NASALoader:
             cell_id = os.path.splitext(fname)[0]
             try:
                 raw = loadmat(path)
-                # Key in file matches the battery ID (e.g. 'B0005')
-                file_key = [k for k in raw if not k.startswith("__")][0]
-                cycles = raw[file_key][0, 0]["cycle"].ravel()
+                file_keys = [k for k in raw if not k.startswith("__")]
+                if not file_keys:
+                    continue
+                cycles = raw[file_keys[0]][0, 0]["cycle"].ravel()
                 data = self._parse_cycles(cycles)
-                if not data:
+                if not data["cycle"]:
                     continue
                 df = pd.DataFrame(data)
                 df["cell_id"] = cell_id
@@ -78,15 +79,24 @@ class NASALoader:
         out = {"cycle": [], "voltage_avg": [], "current_avg": [],
                "temperature_avg": [], "capacity": [], "discharge_time": []}
         for i, c in enumerate(cycles):
-            typ = str(c["type"].ravel()[0])
+            typ_arr = c["type"].ravel()
+            if len(typ_arr) == 0:
+                continue
+            typ = str(typ_arr[0])
             if "discharge" not in typ.lower():
                 continue
-            out["cycle"].append(i)
             meas = c["data"].ravel()[0]
-            out["voltage_avg"].append(float(np.mean(meas["Voltage_measured"].ravel())))
-            out["current_avg"].append(float(np.mean(meas["Current_measured"].ravel())))
-            out["temperature_avg"].append(float(np.mean(meas["Temperature_measured"].ravel())))
-            out["capacity"].append(float(meas["Capacity"].ravel()[0]))
+            cap_arr = meas["Capacity"].ravel()
+            v_arr = meas["Voltage_measured"].ravel()
+            i_arr = meas["Current_measured"].ravel()
+            t_arr = meas["Temperature_measured"].ravel()
+            if len(cap_arr) == 0 or len(v_arr) == 0 or len(i_arr) == 0 or len(t_arr) == 0:
+                continue
+            out["cycle"].append(i)
+            out["voltage_avg"].append(float(np.mean(v_arr)))
+            out["current_avg"].append(float(np.mean(i_arr)))
+            out["temperature_avg"].append(float(np.mean(t_arr)))
+            out["capacity"].append(float(cap_arr[0]))
             time_arr = meas["Time"].ravel()
             out["discharge_time"].append(float(time_arr[-1] if len(time_arr) > 0 else 0))
         return out
@@ -97,7 +107,7 @@ class NASALoader:
         df = df.sort_values(["cell_id", "cycle"]).reset_index(drop=True)
         bol = df.groupby("cell_id")["capacity"].transform(
             lambda x: x.iloc[:5].mean() if len(x) >= 5 else x.mean())
-        df["soh"] = df["capacity"] / bol
+        df["soh"] = np.where(bol > 0, df["capacity"] / bol, 0.0)
         df["d_soh"] = df.groupby("cell_id")["soh"].diff().fillna(0)
         df["d_capacity"] = df.groupby("cell_id")["capacity"].diff().fillna(0)
         for col in ["voltage_avg", "current_avg", "temperature_avg"]:

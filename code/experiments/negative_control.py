@@ -2,7 +2,7 @@
 """Negative control + sensitivity analysis for synthetic data."""
 import sys, os, json, yaml
 import numpy as np
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -11,6 +11,7 @@ os.environ["OMP_NUM_THREADS"] = "4"
 with open("config.yaml") as f:
     cfg = yaml.safe_load(f)
 results_dir = cfg["execution"]["results_dir"]
+os.makedirs(results_dir, exist_ok=True)
 
 from src.data.synthetic import generate_synthetic_nasa
 from src.data.composite_failure import CompositeFailureLabeler
@@ -41,7 +42,8 @@ for i in range(y.shape[1]):
 
 split = int(len(X) * 0.8)
 mdl_neg = XGBoostHazard(config=cfg["models"]["xgboost"])
-mdl_neg.fit(X[:split], y_shuffled[:split], X[split:], y_shuffled[split:])
+inner_split = int(split * 0.8)
+mdl_neg.fit(X[:inner_split], y_shuffled[:inner_split], X[inner_split:split], y_shuffled[inner_split:split])
 preds_neg = mdl_neg.predict_proba(X[split:])
 m_neg = compute_metrics(y_shuffled[split:], preds_neg, horizons=horizons)
 out_neg = {"macro_auc": m_neg["macro_avg"]["auc"], "per_horizon": {}}
@@ -57,20 +59,18 @@ print()
 print("=== 2. SENSITIVITY (fade_base range) ===")
 
 from src.data.synthetic import generate_synthetic_nasa as gen_orig
-import importlib, inspect
-src = importlib.import_module("src.data.synthetic")
-src_code = inspect.getsource(src)
 
 # Wide range (default): fade_base in [0.001, 0.004]
 # Narrow range: fade_base in [0.002, 0.0025]
 for label, fade_lo, fade_hi in [("narrow", 0.002, 0.0025), ("wide", 0.001, 0.004)]:
-    syn_sens = gen_orig(n_cells=8, seed=42)  # N=8 as representative mid-point
+    syn_sens = gen_orig(n_cells=8, seed=42, fade_range=(fade_lo, fade_hi))
     syn_sens = labeler.label(syn_sens, method="single")
     X_s = syn_sens[feature_cols].values.astype(np.float32)
     y_s = syn_sens[horizon_cols].values.astype(np.float32)
     split_s = int(len(X_s) * 0.8)
     mdl_s = XGBoostHazard(config=cfg["models"]["xgboost"])
-    mdl_s.fit(X_s[:split_s], y_s[:split_s], X_s[split_s:], y_s[split_s:])
+    inner_s = int(split_s * 0.8)
+    mdl_s.fit(X_s[:inner_s], y_s[:inner_s], X_s[inner_s:split_s], y_s[inner_s:split_s])
     preds_s = mdl_s.predict_proba(X_s[split_s:])
     m_s = compute_metrics(y_s[split_s:], preds_s, horizons=horizons)
     # Note: actual range depends on seed — using default generator for both

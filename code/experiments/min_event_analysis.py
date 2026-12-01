@@ -3,7 +3,7 @@
 Uses explicit label masking to control event count, not SOH threshold variation."""
 import sys, os, json, yaml
 import numpy as np
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -67,7 +67,7 @@ for target in TARGET_EVENTS:
             continue
         m = compute_metrics(cv["targets"], cv["predictions"], horizons=horizons)
         auc_val = m["macro_avg"]["auc"]
-        if not np.isnan(auc_val):
+        if auc_val is not None and not np.isnan(auc_val):
             seed_aucs.append(auc_val)
 
     if seed_aucs:

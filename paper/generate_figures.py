@@ -36,6 +36,9 @@ def latest(pat):
 def fig1_degradation():
     loader = NASALoader(data_dir=cfg["execution"]["data_dir"])
     df = loader.load_classic()
+    if df.empty:
+        print("  degradation_curves.png (skipped: NASA .mat files not found)")
+        return
     fig, ax = plt.subplots(figsize=(8, 4.5))
     colors = {"B0005": "#1b3a5c", "B0006": "#c0392b", "B0007": "#27ae60", "B0018": "#f39c12"}
     for cid in ["B0005", "B0006", "B0007", "B0018"]:
@@ -62,8 +65,8 @@ def fig2_auc():
     with open(fp) as f:
         d = json.load(f)
     horizons = [10, 20, 30, 50]
-    raw_aucs = [d["raw"]["per_horizon"][str(h)]["auc"] for h in horizons]
-    cal_aucs = [d["calibrated"]["per_horizon"][str(h)]["auc"] for h in horizons]
+    raw_aucs = [d["raw"]["per_horizon"][str(h)]["auc"] or 0.0 for h in horizons]
+    cal_aucs = [d["calibrated"]["per_horizon"][str(h)]["auc"] or 0.0 for h in horizons]
     fig, ax = plt.subplots(figsize=(7, 4.5))
     x = np.arange(len(horizons))
     w = 0.35
@@ -86,6 +89,9 @@ def fig2_auc():
 def fig3_composition():
     loader = NASALoader(data_dir=cfg["execution"]["data_dir"])
     df = loader.load_classic()
+    if df.empty:
+        print("  dataset_composition.png (skipped: NASA .mat files not found)")
+        return
     cells = ["B0005", "B0006", "B0007", "B0018"]
     totals = []
     eols = []
@@ -116,6 +122,9 @@ def fig3_composition():
 def fig4_correlation():
     loader = NASALoader(data_dir=cfg["execution"]["data_dir"])
     df = loader.load_classic()
+    if df.empty:
+        print("  feature_correlation.png (skipped: NASA .mat files not found)")
+        return
     feat_cols = ["soh", "voltage_avg", "current_avg", "temperature_avg", "cycle"]
     # Compute derived
     df["d_soh"] = df.groupby("cell_id")["soh"].diff()
@@ -163,6 +172,9 @@ def fig6_real_vs_synthetic():
     from src.data.synthetic import generate_synthetic_nasa
     loader = NASALoader(data_dir=cfg["execution"]["data_dir"])
     df_real = loader.load_classic()
+    if df_real.empty:
+        print("  real_vs_synthetic.png (skipped: NASA .mat files not found)")
+        return
     df_syn = generate_synthetic_nasa(n_cells=4, seed=42)
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.5), sharey=True)
     colors = ["#1b3a5c", "#c0392b", "#27ae60", "#f39c12"]
@@ -207,11 +219,12 @@ def fig7_scaling_curve():
     ax.axhline(0.5, ls="--", color="gray", alpha=0.5, label="Random (AUC=0.5)")
     ax.axvspan(0, 5, alpha=0.06, color="#e74c3c", label="Insufficient (N≤5)")
     ax.axvspan(5, 12, alpha=0.06, color="#f39c12", label="Marginal (5<N<12)")
-    ax.axvspan(12, 22, alpha=0.06, color="#27ae60", label="Reliable (N≥12)")
+    max_n = int(max(N)) + 2
+    ax.axvspan(12, max_n, alpha=0.06, color="#27ae60", label="Reliable (N≥12)")
     ax.set_xlabel("Number of batteries (N)", fontsize=12)
     ax.set_ylabel("Macro-averaged AUC", fontsize=12)
     ax.set_title("Figure 1: Model Discrimination vs Dataset Size", fontsize=13)
-    ax.set_xlim(1, 22)
+    ax.set_xlim(1, max_n)
     ax.set_ylim(0.5, 1.01)
     ax.set_xticks(N)
     ax.legend(fontsize=9, loc="lower right")

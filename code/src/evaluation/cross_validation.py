@@ -94,7 +94,8 @@ def leave_battery_out_cv(df, model_cls, model_config,
 
     if not all_preds:
         return {"predictions": np.array([]), "targets": np.array([]),
-                "calibrated": np.array([]), "models": []}
+                "calibrated": np.array([]), "models": [],
+                "per_fold_raw": [], "per_fold_cal": []}
 
     return {
         "predictions": np.vstack(all_preds),

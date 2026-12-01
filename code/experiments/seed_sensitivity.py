@@ -2,7 +2,7 @@
 """Seed sensitivity: run scaling at N=8 across seeds 0-9, report variance."""
 import sys, os, json, yaml
 import numpy as np
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"

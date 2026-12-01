@@ -3,18 +3,9 @@ from sklearn.metrics import roc_auc_score, brier_score_loss
 
 
 def compute_metrics(y_true, y_pred, horizons=None):
-    """Compute discrimination and calibration metrics per horizon.
-
-    Parameters
-    ----------
-    y_true : ndarray (n_samples, n_horizons) or (n_samples,)
-    y_pred : ndarray (n_samples, n_horizons) or (n_samples,)
-    horizons : list of horizon labels (optional)
-
-    Returns
-    -------
-    dict with keys 'auc', 'brier', 'ece' (per horizon and macro avg)
-    """
+    """Compute discrimination and calibration metrics per horizon."""
+    y_true = np.asarray(y_true, dtype=np.float64)
+    y_pred = np.asarray(y_pred, dtype=np.float64)
     if y_true.ndim == 1:
         y_true = y_true[:, None]
         y_pred = y_pred[:, None]
@@ -28,11 +19,11 @@ def compute_metrics(y_true, y_pred, horizons=None):
         yt, yp = y_true[:, i], y_pred[:, i]
         n_pos = yt.sum()
         if n_pos > 0 and n_pos < len(yt):
-            auc = roc_auc_score(yt, yp)
+            auc = float(roc_auc_score(yt, yp))
         else:
             auc = float("nan")
-        brier = brier_score_loss(yt, yp)
-        ece = _expected_calibration_error(yt, yp, n_bins=10)
+        brier = float(brier_score_loss(yt, np.clip(yp, 0.0, 1.0)))
+        ece = float(_expected_calibration_error(yt, yp, n_bins=10))
 
         results["per_horizon"][h] = {
             "auc": round(auc, 4) if not np.isnan(auc) else None,
@@ -43,10 +34,13 @@ def compute_metrics(y_true, y_pred, horizons=None):
         briers.append(brier)
         eces.append(ece)
 
+    valid_aucs = [a for a in aucs if not np.isnan(a)]
+    macro_auc = round(float(np.mean(valid_aucs)), 4) if valid_aucs else None
+
     results["macro_avg"] = {
-        "auc": round(np.nanmean(aucs), 4),
-        "brier": round(np.mean(briers), 4),
-        "ece": round(np.mean(eces), 4),
+        "auc": macro_auc,
+        "brier": round(float(np.mean(briers)), 4) if briers else None,
+        "ece": round(float(np.mean(eces)), 4) if eces else None,
     }
     return results
 
@@ -54,21 +48,23 @@ def compute_metrics(y_true, y_pred, horizons=None):
 def compute_operational_metrics(energy_offered, failures_actual,
                                 energy_requested=None):
     """Compute operational performance metrics."""
-    total_offered = np.sum(energy_offered)
-    total_failures = np.sum(failures_actual) if failures_actual is not None else 0
-    n_dispatch = np.sum(energy_offered > 0) if isinstance(energy_offered, np.ndarray) else 1
+    total_offered = float(np.sum(energy_offered))
+    total_failures = float(np.sum(failures_actual)) if failures_actual is not None else 0.0
+    n_dispatch = int(np.sum(np.asarray(energy_offered) > 0))
     failure_rate = total_failures / n_dispatch if n_dispatch > 0 else 0.0
     return {
         "delivered_energy": round(total_offered, 2),
-        "failure_rate": round(failure_rate, 4),
-        "n_dispatch": int(n_dispatch),
+        "failure_rate": round(float(failure_rate), 4),
+        "n_dispatch": n_dispatch,
     }
 
 
 def _expected_calibration_error(y_true, y_pred, n_bins=10):
     """Compute Expected Calibration Error."""
+    if len(y_true) == 0:
+        return 0.0
     bins = np.linspace(0, 1, n_bins + 1)
-    bin_indices = np.digitize(y_pred, bins[1:-1])  # 0..n_bins-1
+    bin_indices = np.digitize(y_pred, bins[1:-1])
     ece = 0.0
     for i in range(n_bins):
         mask = bin_indices == i
@@ -77,4 +73,4 @@ def _expected_calibration_error(y_true, y_pred, n_bins=10):
         bin_acc = y_true[mask].mean()
         bin_conf = y_pred[mask].mean()
         ece += mask.sum() * abs(bin_acc - bin_conf)
-    return ece / len(y_true)
+    return float(ece / len(y_true))

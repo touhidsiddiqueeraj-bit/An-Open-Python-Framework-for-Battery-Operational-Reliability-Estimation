@@ -5,7 +5,7 @@ Uses simple 80/20 train/test split (same as supplementary_analysis.py
 censoring experiment) for apples-to-apples comparison."""
 import sys, os, json, yaml, time, warnings
 import numpy as np
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -67,7 +67,8 @@ for cl in censoring_levels:
         # Simple 80/20 split
         split = int(len(X) * 0.8)
         mdl = XGBoostHazard(config=cfg["models"]["xgboost"])
-        mdl.fit(X[:split], y[:split], X[split:], y[split:])
+        inner_split = int(split * 0.8)
+        mdl.fit(X[:inner_split], y[:inner_split], X[inner_split:split], y[inner_split:split])
         preds = mdl.predict_proba(X[split:])
 
         # Standard AUC per horizon
@@ -133,19 +134,18 @@ for cl in censoring_levels:
             except Exception:
                 uno_aucs[H].append(np.nan)
 
+    def _stat(vals):
+        valid = [v for v in vals if v is not None and not np.isnan(v)]
+        if not valid:
+            return {"mean": None, "std": None}
+        return {
+            "mean": round(float(np.mean(valid)), 4),
+            "std": round(float(np.std(valid, ddof=1)), 4) if len(valid) > 1 else 0.0,
+        }
+
     output[cl_key] = {
-        "standard_auc_per_horizon": {
-            f"H={H}": {
-                "mean": round(float(np.nanmean(std_aucs[H])), 4),
-                "std": round(float(np.nanstd(std_aucs[H], ddof=1)), 4)
-            } for H in horizons
-        },
-        "uno_auc_per_horizon": {
-            f"H={H}": {
-                "mean": round(float(np.nanmean(uno_aucs[H])), 4),
-                "std": round(float(np.nanstd(uno_aucs[H], ddof=1)), 4)
-            } for H in horizons
-        },
+        "standard_auc_per_horizon": {f"H={H}": _stat(std_aucs[H]) for H in horizons},
+        "uno_auc_per_horizon": {f"H={H}": _stat(uno_aucs[H]) for H in horizons},
     }
 
 out_path = os.path.join(results_dir, "uno_auc_censoring.json")
@@ -166,5 +166,5 @@ for cl in censoring_levels:
         print(f"{cl_key:>10} {label:>8}", end="")
         for H in horizons:
             v = d[metric][f"H={H}"]
-            print(f" {v['mean']:.4f}±{v['std']:.4f}", end="")
+            print(f" {v['mean']:.4f}±{v['std']:.4f}" if v["mean"] is not None else "       nan", end="")
         print()

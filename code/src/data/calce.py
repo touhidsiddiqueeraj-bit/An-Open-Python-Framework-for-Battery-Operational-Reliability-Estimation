@@ -1,11 +1,10 @@
-import os, re, zipfile, io, requests
+import os, zipfile, requests
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
 CALCE_BASE = "https://web.calce.umd.edu/batteries/data/"
 
-# Identified CALCE datasets by chemistry group
 CALCE_FILES = {
     "LCO": [f"CS2_{i}.zip" for i in [3, 5, 6, 7, 8, 9, 21, 24, 33, 34, 35, 36, 37, 38]],
     "LiCoO2": [f"CX2_{i}.zip" for i in [3, 4, 8, 16, 31, 32, 33, 34, 35, 36, 37, 38]],
@@ -37,16 +36,20 @@ class CALCELoader:
                 url = CALCE_BASE + fname
                 zpath = os.path.join(self.raw_dir, fname)
                 if not os.path.exists(zpath) or self.redownload:
-                    self._download(url, zpath)
-                records.append(self._parse_zip(zpath, chem))
+                    try:
+                        self._download(url, zpath)
+                    except Exception as e:
+                        print(f"  Warning: failed to download {fname}: {e}")
+                        continue
+                df = self._parse_zip(zpath, chem)
+                if not df.empty:
+                    records.append(df)
         combined = pd.concat(records, ignore_index=True) if records else pd.DataFrame()
         return self._engineer_features(combined)
 
     def list_available(self):
         for chem, files in CALCE_FILES.items():
             print(f"{chem}: {len(files)} files  ({', '.join(files[:5])} ...)")
-
-    # ── private ──────────────────────────────────────────
 
     def _download(self, url, path):
         print(f"Downloading {os.path.basename(path)} ...")
@@ -79,68 +82,77 @@ class CALCELoader:
                             rows.append(df)
                     except Exception:
                         continue
-        except (zipfile.BadZipFile, Exception):
+        except (zipfile.BadZipFile, OSError):
             pass
         return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
 
     def _parse_text(self, content, fname):
-        """Try to parse CALCE text files which vary in format."""
+        """Parse CALCE text/CSV files with varying delimiters and headers."""
         lines = [l.strip() for l in content.split("\n") if l.strip()]
         if len(lines) < 2:
             return None
 
-        # Detect delimiters and headers
         header = lines[0].lower()
-        if "cycle" in header or "time" in header:
-            delim = "\t" if "\t" in lines[1] else ","
-            data_lines = lines[1:]
-        elif "cycle" in header.lower():
-            delim = "\t" if "\t" in lines[1] else ","
-            data_lines = lines[1:]
-        else:
+        if "cycle" not in header and "time" not in header:
             return None
 
+        delim = "\t" if "\t" in lines[1] else ","
+        data_lines = lines[1:]
+
         parsed = []
+        expected_len = None
         for line in data_lines:
             parts = line.split(delim)
             try:
                 nums = [float(p) for p in parts]
-                parsed.append(nums)
+                if expected_len is None:
+                    expected_len = len(nums)
+                if len(nums) == expected_len:
+                    parsed.append(nums)
             except ValueError:
                 continue
         if not parsed:
             return None
 
-        arr = np.array(parsed)
-        cols = [f"col{i}" for i in range(arr.shape[1])]
-        df = pd.DataFrame(arr, columns=cols)
-        df.columns = self._infer_column_names(header, arr.shape[1])
-        if "time" in df.columns:
-            df["cycle"] = df.groupby("cell_id").cumcount() + 1 if "cell_id" in df.columns else range(1, len(df) + 1)
+        arr = np.array(parsed, dtype=np.float64)
+        col_names = self._infer_column_names(header, arr.shape[1], delim=delim)
+        df = pd.DataFrame(arr, columns=col_names)
+        if "cycle" not in df.columns:
+            df["cycle"] = np.arange(1, len(df) + 1)
         if "capacity" not in df.columns and "col0" in df.columns:
             df["capacity"] = df["col0"]
             df = df.drop(columns=["col0"])
         return df
 
-    def _infer_column_names(self, header, ncols):
-        known = {
-            "time": ["time", "t", "timestamp", "seconds"],
-            "voltage_avg": ["voltage", "volt", "v", "potential"],
-            "current_avg": ["current", "i", "amp"],
-            "temperature_avg": ["temperature", "temp", "t", "celsius"],
-            "capacity": ["capacity", "cap", "ah", "c", "discharge capacity"],
-        }
+    def _infer_column_names(self, header, ncols, delim=None):
+        """Map each header token individually to canonical column names."""
+        known = [
+            ("cycle", ["cycle", "cycle_index", "cycle_number"]),
+            ("time", ["time", "timestamp", "seconds", "test_time"]),
+            ("voltage_avg", ["voltage", "volt", "potential", "v"]),
+            ("current_avg", ["current", "amp", "i"]),
+            ("temperature_avg", ["temperature", "temp", "celsius"]),
+            ("capacity", ["discharge capacity", "discharge_capacity", "capacity", "cap", "ah"]),
+        ]
+        if delim is None:
+            delim = "\t" if "\t" in header else ("," if "," in header else None)
+        raw_cols = [c.strip().lower() for c in (header.split(delim) if delim else header.split())]
+
         cols = []
-        h = header.lower()
+        used = set()
         for i in range(ncols):
-            matched = False
-            for key, aliases in known.items():
-                if any(a in h.split() for a in aliases):
-                    if key not in cols:
-                        cols.append(key)
-                        matched = True
-                        break
-            if not matched:
+            token = raw_cols[i] if i < len(raw_cols) else ""
+            matched = None
+            for key, aliases in known:
+                if key in used:
+                    continue
+                if any(a == token or (len(a) > 1 and a in token) for a in aliases):
+                    matched = key
+                    break
+            if matched is not None:
+                cols.append(matched)
+                used.add(matched)
+            else:
                 cols.append(f"col{i}")
         return cols
 
@@ -149,8 +161,8 @@ class CALCELoader:
             return df
         df = df.sort_values(["cell_id", "cycle"]).reset_index(drop=True)
         bol = df.groupby("cell_id")["capacity"].transform(
-            lambda x: x.iloc[:5].mean() if len(x) > 5 else x.mean())
-        df["soh"] = df["capacity"] / bol
+            lambda x: x.iloc[:5].mean() if len(x) >= 5 else x.mean())
+        df["soh"] = np.where(bol > 0, df["capacity"] / bol, 0.0)
         df["d_soh"] = df.groupby("cell_id")["soh"].diff().fillna(0)
         df["d_capacity"] = df.groupby("cell_id")["capacity"].diff().fillna(0)
         for col in ["voltage_avg", "current_avg", "temperature_avg"]:

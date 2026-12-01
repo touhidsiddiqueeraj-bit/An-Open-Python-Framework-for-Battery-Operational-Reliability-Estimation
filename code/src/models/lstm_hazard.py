@@ -15,7 +15,8 @@ class LSTMHazard:
         self.epochs = c.get("epochs", 100)
         self.batch_size = c.get("batch_size", 32)
         self.patience = c.get("patience", 15)
-        self.seed = tf.random.set_seed(42)
+        self.seed = c.get("seed", 42)
+        tf.random.set_seed(self.seed)
 
         inp = tf.keras.layers.Input(shape=input_shape, name="sequence")
         x = inp
@@ -32,7 +33,8 @@ class LSTMHazard:
         self.model.compile(
             optimizer=tf.keras.optimizers.Adam(lr),
             loss="binary_crossentropy",
-            metrics=["auc", tf.keras.metrics.BinaryCrossentropy()])
+            metrics=[tf.keras.metrics.AUC(name="auc"),
+                     tf.keras.metrics.BinaryCrossentropy()])
 
     def fit(self, X_train, y_train, X_val=None, y_val=None):
         callbacks = [tf.keras.callbacks.EarlyStopping(

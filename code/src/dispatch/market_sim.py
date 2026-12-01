@@ -3,14 +3,7 @@ import pandas as pd
 
 
 class MarketSimulator:
-    """Lightweight flexibility market simulation.
-
-    Models a day-ahead energy market with:
-      - Stochastic prices (AR(1) process)
-      - Sequential service requests
-      - Battery reliability check before dispatch
-      - Revenue tracking with failure penalties
-    """
+    """Lightweight flexibility market simulation."""
 
     def __init__(self, price_mean=50.0, price_std=15.0,
                  price_ar_coeff=0.7, service_energy_kwh=0.5,
@@ -20,23 +13,11 @@ class MarketSimulator:
         self.price_ar = price_ar_coeff
         self.service_energy = service_energy_kwh
         self.penalty_cost = penalty_cost
+        self.seed = seed
         self.rng = np.random.default_rng(seed)
 
     def run(self, P_cal, eol_cycle, horizon=20, dispatch_policy=None,
             tau=0.20):
-        """Run a single market simulation trajectory.
-
-        Parameters
-        ----------
-        P_cal : ndarray (n_cycles,) — calibrated failure probabilities
-        eol_cycle : int — cycle at which battery actually fails
-        dispatch_policy : callable with signature (P, E) -> E_offered
-        tau : float — risk threshold if no policy given
-
-        Returns
-        -------
-        dict with keys: revenue, failures, energy_delivered, n_accepted
-        """
         n = len(P_cal)
         prices = self._ar1_prices(n)
         revenue = 0.0
@@ -55,8 +36,6 @@ class MarketSimulator:
 
             if E_offer > 0:
                 n_accepted += 1
-                # Failure occurs if we dispatch and the battery fails
-                # within the horizon
                 actual_failure = (t < eol_cycle <= t + horizon
                                   if pd.notna(eol_cycle) else False)
                 if actual_failure:
@@ -76,13 +55,9 @@ class MarketSimulator:
 
     def monte_carlo(self, P_cal, eol_cycle, horizon=20,
                     dispatch_policy=None, tau=0.20, n_scenarios=1000):
-        """Run Monte Carlo simulation across price scenarios.
-
-        Returns DataFrame of results.
-        """
         records = []
         for s in range(n_scenarios):
-            self.rng = np.random.default_rng(42 + s)
+            self.rng = np.random.default_rng(self.seed + s)
             result = self.run(P_cal, eol_cycle, horizon,
                               dispatch_policy, tau)
             result["scenario"] = s
@@ -90,6 +65,8 @@ class MarketSimulator:
         return pd.DataFrame(records)
 
     def _ar1_prices(self, n):
+        if n <= 0:
+            return np.array([], dtype=float)
         eps = self.rng.normal(0, self.price_std, n)
         prices = np.zeros(n)
         prices[0] = self.price_mean + eps[0]

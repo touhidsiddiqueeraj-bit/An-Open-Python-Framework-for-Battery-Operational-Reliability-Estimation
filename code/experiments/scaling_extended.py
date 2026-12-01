@@ -72,7 +72,8 @@ def run_n(N, n_seeds=20):
             auc = m["macro_avg"]["auc"]
         elapsed = time.time() - t0
         seed_aucs.append(auc)
-        print(f"  N={N} seed={seed+1}/{n_seeds} AUC={auc:.4f} ({elapsed:.1f}s)")
+        auc_s = f"{auc:.4f}" if (auc is not None and not np.isnan(auc)) else "None"
+        print(f"  N={N} seed={seed+1}/{n_seeds} AUC={auc_s} ({elapsed:.1f}s)")
         sys.stdout.flush()
 
     mean_auc = round(float(np.nanmean(seed_aucs)), 4)
@@ -86,7 +87,7 @@ def run_n(N, n_seeds=20):
     }
 
 if __name__ == "__main__":
-    for N in [50]:
+    for N in [30, 50]:
         print(f"\n=== N={N} ===")
         res = run_n(N, n_seeds=20)
         path = os.path.join(RESULTS_DIR, f"scaling_extended_N{N}.json")

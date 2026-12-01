@@ -2,7 +2,7 @@
 """RSF per-cycle scaling baseline: XGBoost vs RSF across N=2-20, 20 seeds."""
 import sys, os, json, yaml, time, warnings
 import numpy as np
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -80,7 +80,8 @@ for N in n_vals:
                     X_train_fold[split:], y_train_fold[split:])
             preds = mdl.predict_proba(X_test_fold)
             m = compute_metrics(y_test_fold, preds, horizons=horizons)
-            xgb_fold_aucs.append(m["macro_avg"]["auc"] if not np.isnan(m["macro_avg"]["auc"]) else 0.5)
+            a_val = m["macro_avg"]["auc"]
+            xgb_fold_aucs.append(a_val if (a_val is not None and not np.isnan(a_val)) else 0.5)
 
             # ── RSF (per-cycle) ──
             # Build per-cycle time-to-EOL for training

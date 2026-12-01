@@ -13,7 +13,7 @@ def plot_calibration(y_true, y_pred, n_bins=15, ax=None):
     bin_centers = (bins[:-1] + bins[1:]) / 2
     observed = np.zeros(n_bins)
     for i in range(n_bins):
-        mask = (y_pred >= bins[i]) & (y_pred < bins[i + 1])
+        mask = (y_pred >= bins[i]) & (y_pred <= bins[i + 1] if i == n_bins - 1 else y_pred < bins[i + 1])
         observed[i] = y_true[mask].mean() if mask.sum() > 0 else 0
     ax.plot(bin_centers, observed, "o-", label="Model", color="#1b3a5c")
     ax.plot([0, 1], [0, 1], "--", label="Perfect", color="gray")

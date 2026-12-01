@@ -2,7 +2,7 @@
 """Weibull AFT baseline: run on synthetic N=8,20, compare AUC vs XGBoost."""
 import os, sys, json, time, warnings
 import numpy as np
-os.chdir(os.path.join(os.path.dirname(__file__), ".."))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ".")
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -25,6 +25,7 @@ feature_cols = ["capacity", "soh", "voltage_avg", "temperature_avg"]
 # d_capacity/d_soh nearly collinear with capacity/soh.
 # Weibull AFT with formula-based regression fails to converge on >4 features with N≤20.
 results_dir = "results"
+os.makedirs(results_dir, exist_ok=True)
 
 n_vals = [8, 20]
 n_seeds = 10
@@ -71,10 +72,13 @@ for N in n_vals:
                                      "learning_rate": 0.05, "min_child_weight": 5,
                                      "subsample": 0.8, "colsample_bytree": 0.8,
                                      "early_stopping_rounds": 20})
-        mdl.fit(X_all[train_rows], y_all[train_rows], X_all[test_rows], y_all[test_rows])
+        inner_split = int(len(train_rows) * 0.8)
+        tr_r, val_r = train_rows[:inner_split], train_rows[inner_split:]
+        mdl.fit(X_all[tr_r], y_all[tr_r], X_all[val_r], y_all[val_r])
         preds = mdl.predict_proba(X_all[test_rows])
         m = compute_metrics(y_all[test_rows], preds, horizons=horizons)
-        xgb_aucs.append(m["macro_avg"]["auc"] if not np.isnan(m["macro_avg"]["auc"]) else 0.5)
+        a_val = m["macro_avg"]["auc"]
+        xgb_aucs.append(a_val if (a_val is not None and not np.isnan(a_val)) else 0.5)
 
         # ── Weibull AFT ──
         cell_df = pd.DataFrame({

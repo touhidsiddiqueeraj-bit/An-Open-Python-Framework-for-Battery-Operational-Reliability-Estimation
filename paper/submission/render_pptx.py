@@ -319,7 +319,7 @@ add_bullet_frame(slide, 0.8, 1.3, 11.5, 4.5, [
     "Synthetic data fallback — pipeline runs without external files",
     "Full configuration — single config.yaml controls everything",
     "",
-    "Code: github.com/teamdynamic/battery-reliability-extension",
+    "Code: github.com/touhidsiddiqueeraj-bit/An-Open-Python-Framework-for-Battery-Operational-Reliability-Estimation",
     "DOI: 10.5281/zenodo.20532600",
 ], font_size=16)
 
@@ -351,13 +351,13 @@ add_text_box(slide, 0.8, 3.2, 11.5, 0.6, "Questions?  Feedback?",
              font_size=22, color=GRAY, alignment=PP_ALIGN.CENTER)
 add_text_box(slide, 0.8, 4.5, 11.5, 0.5, "Paper:  Extension_Paper.docx",
              font_size=16, color=GRAY, alignment=PP_ALIGN.CENTER)
-add_text_box(slide, 0.8, 5.0, 11.5, 0.5, "Code:  github.com/teamdynamic/battery-reliability-extension",
+add_text_box(slide, 0.8, 5.0, 11.5, 0.5, "Code:  github.com/touhidsiddiqueeraj-bit/An-Open-Python-Framework-for-Battery-Operational-Reliability-Estimation",
              font_size=16, color=ACCENT, alignment=PP_ALIGN.CENTER)
 add_text_box(slide, 0.8, 6.0, 11.5, 0.4, "Team Dynamic  •  June 2026",
              font_size=14, color=DIM, alignment=PP_ALIGN.CENTER)
 
 # ── Save ─────────────────────────────────────────────────
-out_path = os.path.join(os.path.dirname(__file__), "presentation.pptx")
+out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presentation.pptx")
 prs.save(out_path)
 print(f"Saved: {out_path}")
 print(f"Size: {os.path.getsize(out_path) // 1024} KB")

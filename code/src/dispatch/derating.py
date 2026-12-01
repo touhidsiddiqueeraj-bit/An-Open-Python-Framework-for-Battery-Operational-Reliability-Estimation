@@ -4,12 +4,7 @@ import numpy as np
 class ContinuousDeratingPolicy:
     """Offer partial energy based on risk level.
 
-    Instead of binary accept/deny, the offered energy decreases
-    continuously as risk increases:
-
-        E_offered = E_requested × max(0, 1 - α × P_cal)
-
-    where α controls the aggressiveness of derating.
+        E_offered = E_requested * max(0, 1 - alpha * P_cal)
     """
 
     def __init__(self, alpha=2.0, min_offer=0.0):
@@ -28,11 +23,16 @@ class ContinuousDeratingPolicy:
         return E_offered, ratio
 
     def sweep(self, P_cal, E_requested, alphas):
+        """Evaluate multiple derating factors without mutating self.alpha."""
+        orig_alpha = self.alpha
         results = {}
-        for alpha in alphas:
-            self.alpha = alpha
-            offered, _ = self.decide(P_cal, E_requested)
-            results[alpha] = {"energy": offered.sum()}
+        try:
+            for alpha in alphas:
+                self.alpha = alpha
+                offered, _ = self.decide(P_cal, E_requested)
+                results[alpha] = {"energy": float(np.sum(offered))}
+        finally:
+            self.alpha = orig_alpha
         return results
 
     @property

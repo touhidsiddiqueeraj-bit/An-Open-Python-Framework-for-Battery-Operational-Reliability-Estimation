@@ -23,30 +23,28 @@ class ContinuousHazard:
         self.epochs = c.get("epochs", 100)
         self.batch_size = c.get("batch_size", 32)
         self.patience = c.get("patience", 15)
+        tf.random.set_seed(c.get("seed", 42))
 
-        # Feature encoder
         feat_inp = layers.Input(shape=(feature_dim,), name="features")
         x = layers.Dense(d_model, activation="relu")(feat_inp)
         x = layers.Dropout(dropout)(x)
         x = layers.Dense(d_model, activation="relu")(x)
         feat_encoded = layers.Dropout(dropout)(x)
 
-        # Horizon embedding
         h_inp = layers.Input(shape=(1,), name="horizon")
-        h_emb = layers.Dense(d_model // 2, activation="relu")(h_inp)
+        h_emb = layers.Dense(max(1, d_model // 2), activation="relu")(h_inp)
 
-        # Concatenate
         merged = layers.Concatenate()([feat_encoded, h_emb])
         merged = layers.Dense(ff_dim, activation="relu")(merged)
         merged = layers.Dropout(dropout)(merged)
-        merged = layers.Dense(ff_dim // 2, activation="relu")(merged)
+        merged = layers.Dense(max(1, ff_dim // 2), activation="relu")(merged)
         out = layers.Dense(1, activation="sigmoid", name="hazard")(merged)
 
         self.model = tf.keras.Model(inputs=[feat_inp, h_inp], outputs=out)
         self.model.compile(
             optimizer=tf.keras.optimizers.Adam(lr),
             loss="binary_crossentropy",
-            metrics=["auc"])
+            metrics=[tf.keras.metrics.AUC(name="auc")])
 
     def fit(self, X_feat, X_h, y, X_val_feat=None, X_val_h=None, y_val=None):
         callbacks = [tf.keras.callbacks.EarlyStopping(
